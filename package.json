@@ -1,0 +1,23 @@
+{
+  "name": "commerce",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/habte-mariam/Commerce.git"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/habte-mariam/Commerce/issues"
+  },
+  "homepage": "https://github.com/habte-mariam/Commerce#readme",
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "node-telegram-bot-api": "^2.5.1"
+  }
+}
