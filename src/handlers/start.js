@@ -1,5 +1,5 @@
+const db = require('../db');
 const { mainMenuKeyboard } = require('../utils/keyboards');
-const { getOrdersByUser } = require('./order');
 
 function registerStartHandlers(bot) {
   bot.onText(/\/start/, async (msg) => {
@@ -21,7 +21,7 @@ function registerStartHandlers(bot) {
 
   bot.onText(/^📦 My Orders$/, async (msg) => {
     const userId = String(msg.from?.id || msg.chat.id);
-    const userOrders = getOrdersByUser(userId);
+    const userOrders = db.getOrdersByUser(userId);
 
     if (!userOrders.length) {
       await bot.sendMessage(

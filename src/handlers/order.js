@@ -1,13 +1,9 @@
 const config = require('../config');
+const db = require('../db');
 const { findProduct } = require('./catalog');
 const { mainMenuKeyboard } = require('../utils/keyboards');
 
-const orders = [];
 const pendingCheckouts = new Map();
-
-function getOrdersByUser(userId) {
-  return orders.filter((order) => String(order.userId) === String(userId));
-}
 
 function formatOrderSummary(order) {
   return [
@@ -106,8 +102,7 @@ function registerOrderHandlers(bot) {
     if (session.step === 'address') {
       session.data.address = text;
 
-      const order = {
-        id: `ORD-${Date.now().toString().slice(-6)}`,
+      const order = db.createOrder({
         userId,
         productId: session.product.id,
         productName: session.product.name,
@@ -116,10 +111,8 @@ function registerOrderHandlers(bot) {
         phone: session.data.phone,
         address: session.data.address,
         status: 'PENDING',
-        createdAt: new Date().toISOString(),
-      };
+      });
 
-      orders.push(order);
       pendingCheckouts.delete(userId);
 
       await bot.sendMessage(
@@ -134,6 +127,5 @@ function registerOrderHandlers(bot) {
 }
 
 module.exports = {
-  getOrdersByUser,
   registerOrderHandlers,
 };

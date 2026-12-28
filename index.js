@@ -3,6 +3,7 @@ const config = require('./src/config');
 const { registerStartHandlers } = require('./src/handlers/start');
 const { registerCatalogHandlers } = require('./src/handlers/catalog');
 const { registerOrderHandlers } = require('./src/handlers/order');
+const { registerAdminHandlers } = require('./src/handlers/admin');
 
 const bot = new TelegramBot(config.botToken, {
   polling: {
@@ -14,6 +15,7 @@ const bot = new TelegramBot(config.botToken, {
 registerStartHandlers(bot);
 registerCatalogHandlers(bot);
 registerOrderHandlers(bot);
+registerAdminHandlers(bot);
 
 bot.on('polling_error', (err) => {
   console.error('Polling error:', err.code || err.name, err.message);

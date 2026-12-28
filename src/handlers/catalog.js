@@ -1,36 +1,21 @@
+const db = require('../db');
 const { catalogKeyboard, productDetailKeyboard } = require('../utils/keyboards');
 
-const SAMPLE_PRODUCTS = [
-  {
-    id: 'shoe-01',
-    name: 'Classic Runner',
-    price: 3200,
-    description: 'Lightweight everyday sneaker for daily wear.',
-  },
-  {
-    id: 'shoe-02',
-    name: 'Court Leather',
-    price: 3850,
-    description: 'Clean low-top leather finish with cushioned sole.',
-  },
-  {
-    id: 'shoe-03',
-    name: 'Trail Grip',
-    price: 4100,
-    description: 'Reinforced outsole built for rough roads.',
-  },
-];
-
 function findProduct(id) {
-  return SAMPLE_PRODUCTS.find((item) => item.id === id);
+  return db.findProductById(id);
 }
 
 function registerCatalogHandlers(bot) {
   const sendCatalog = async (chatId) => {
+    const products = db.getProducts();
+    if (!products.length) {
+      await bot.sendMessage(chatId, 'No products available right now.');
+      return;
+    }
     await bot.sendMessage(
       chatId,
       'Select a product to inspect details:',
-      catalogKeyboard(SAMPLE_PRODUCTS)
+      catalogKeyboard(products)
     );
   };
 
@@ -72,7 +57,6 @@ function registerCatalogHandlers(bot) {
 }
 
 module.exports = {
-  SAMPLE_PRODUCTS,
   findProduct,
   registerCatalogHandlers,
 };
