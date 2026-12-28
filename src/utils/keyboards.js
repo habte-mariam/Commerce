@@ -1,39 +1,44 @@
-function mainMenuKeyboard() {
-  return {
-    reply_markup: {
-      keyboard: [
-        [{ text: '🛍 Browse Products' }, { text: '📦 My Orders' }],
-        [{ text: 'ℹ️ About Store' }],
-      ],
-      resize_keyboard: true,
-    },
-  };
-}
+'use strict';
 
-function catalogKeyboard(products) {
-  const inline_keyboard = products.map((item) => [
-    {
-      text: `${item.name} — ${item.price} ETB`,
-      callback_data: `product:${item.id}`,
-    },
-  ]);
-
-  return { reply_markup: { inline_keyboard } };
-}
-
-function productDetailKeyboard(productId) {
-  return {
-    reply_markup: {
-      inline_keyboard: [
-        [{ text: '🛒 Order Now', callback_data: `order:${productId}` }],
-        [{ text: '⬅️ Back to Catalog', callback_data: 'catalog:list' }],
-      ],
-    },
-  };
-}
-
-module.exports = {
-  mainMenuKeyboard,
-  catalogKeyboard,
-  productDetailKeyboard,
+const MENU = {
+  catalog: '🛍 Catalog',
+  search: '🔍 Search',
+  cart: '🛒 Cart',
+  orders: '📦 My Orders',
+  help: 'ℹ️ Help',
+  admin: '🛠 Admin',
 };
+
+const btn = (text, data) => ({ text, callback_data: data });
+
+const inline = (rows) => ({ inline_keyboard: rows.filter((row) => row && row.length) });
+
+const chunk = (items, size) =>
+  Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, i * size + size));
+
+const mainMenu = (isAdmin) => ({
+  keyboard: [
+    [{ text: MENU.catalog }, { text: MENU.search }],
+    [{ text: MENU.cart }, { text: MENU.orders }],
+    isAdmin ? [{ text: MENU.help }, { text: MENU.admin }] : [{ text: MENU.help }],
+  ],
+  resize_keyboard: true,
+});
+
+const contactKeyboard = () => ({
+  keyboard: [[{ text: '📱 Share my phone number', request_contact: true }]],
+  resize_keyboard: true,
+  one_time_keyboard: true,
+});
+
+/** ◀️ 2/5 ▶️ — `toData(page)` builds the callback data. */
+const pager = (page, pages, toData) => {
+  if (pages <= 1) return [];
+  return [
+    page > 0 ? btn('◀️', toData(page - 1)) : null,
+    btn(`${page + 1}/${pages}`, 'noop'),
+    page < pages - 1 ? btn('▶️', toData(page + 1)) : null,
+  ].filter(Boolean);
+};
+
+module.exports = { MENU, btn, inline, chunk, mainMenu, contactKeyboard, pager };

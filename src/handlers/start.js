@@ -1,48 +1,32 @@
-const db = require('../db');
-const { mainMenuKeyboard } = require('../utils/keyboards');
+'use strict';
 
-function registerStartHandlers(bot) {
-  bot.onText(/\/start/, async (msg) => {
-    const firstName = msg.from?.first_name || 'there';
-    await bot.sendMessage(
-      msg.chat.id,
-      `Welcome, ${firstName}! Choose an option below:`,
-      mainMenuKeyboard()
-    );
-  });
+const { mainMenu } = require('../utils/keyboards');
+const { esc } = require('../utils/format');
 
-  bot.onText(/^ℹ️ About Store$/, async (msg) => {
-    await bot.sendMessage(
-      msg.chat.id,
-      'Commerce Store — browse available items, inspect details, and place an order directly here.',
-      mainMenuKeyboard()
-    );
-  });
+const HELP = [
+  '<b>How to shop</b>',
+  '1. Browse 🛍 Catalog or 🔍 Search',
+  '2. Add items to your 🛒 Cart',
+  '3. Tap Checkout and follow the steps',
+  '4. Track it under 📦 My Orders',
+  '',
+  '/cancel stops whatever you are doing.',
+].join('\n');
 
-  bot.onText(/^📦 My Orders$/, async (msg) => {
-    const userId = String(msg.from?.id || msg.chat.id);
-    const userOrders = db.getOrdersByUser(userId);
-
-    if (!userOrders.length) {
-      await bot.sendMessage(
-        msg.chat.id,
-        'You have no orders yet. Tap "🛍 Browse Products" to place one.',
-        mainMenuKeyboard()
-      );
-      return;
-    }
-
-    const lines = userOrders
-      .slice(-5)
-      .reverse()
-      .map((o) => `• #${o.id} — ${o.productName} (${o.price} ETB) [${o.status}]`);
-
-    await bot.sendMessage(
-      msg.chat.id,
-      `Your recent orders:\n${lines.join('\n')}`,
-      mainMenuKeyboard()
-    );
+function start(app, msg) {
+  const name = esc(msg.from.first_name || 'there');
+  return app.ui.send(msg.chat.id, {
+    text: `👋 Hello ${name}, welcome to <b>${esc(app.config.SHOP_NAME)}</b>!\n\nChoose an option below.`,
+    keyboard: mainMenu(app.config.isAdmin(msg.from.id)),
   });
 }
 
-module.exports = { registerStartHandlers };
+function help(app, msg) {
+  return app.ui.send(msg.chat.id, { text: HELP, keyboard: mainMenu(app.config.isAdmin(msg.from.id)) });
+}
+
+function myId(app, msg) {
+  return app.ui.send(msg.chat.id, { text: `Your Telegram ID: <code>${msg.from.id}</code>` });
+}
+
+module.exports = { start, help, myId };

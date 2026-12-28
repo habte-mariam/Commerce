@@ -1,38 +1,86 @@
+'use strict';
+
+require('dotenv').config();
+
 const TelegramBot = require('node-telegram-bot-api');
 const config = require('./src/config');
-const { registerStartHandlers } = require('./src/handlers/start');
-const { registerCatalogHandlers } = require('./src/handlers/catalog');
-const { registerOrderHandlers } = require('./src/handlers/order');
-const { registerAdminHandlers } = require('./src/handlers/admin');
+const { createStore } = require('./src/db');
+const { attach } = require('./src/bot');
+const { startHealthServer } = require('./src/health');
+const { logError } = require('./src/utils/log');
 
-const bot = new TelegramBot(config.botToken, {
-  polling: {
-    interval: 300,
-    params: { timeout: 10 },
-  },
+process.on('unhandledRejection', (reason) => logError('Unhandled rejection', reason));
+process.on('uncaughtException', (error) => {
+  // The process state is unknown here: exit and let the host restart it.
+  logError('Uncaught exception', error);
+  process.exit(1);
 });
 
-registerStartHandlers(bot);
-registerCatalogHandlers(bot);
-registerOrderHandlers(bot);
-registerAdminHandlers(bot);
+const COMMANDS = [
+  { command: 'start', description: 'Open the shop' },
+  { command: 'catalog', description: 'Browse products' },
+  { command: 'search', description: 'Search products' },
+  { command: 'cart', description: 'View your cart' },
+  { command: 'myorders', description: 'Track your orders' },
+  { command: 'cancel', description: 'Stop the current step' },
+  { command: 'help', description: 'How to shop' },
+];
 
-bot.on('polling_error', (err) => {
-  console.error('Polling error:', err.code || err.name, err.message);
+async function main() {
+  if (!config.BOT_TOKEN) throw new Error('BOT_TOKEN is missing. Copy .env.example to .env and fill it in.');
+  if (!config.ADMIN_IDS.length) console.warn('ADMIN_IDS is empty: nobody can use /admin. Send /myid to the bot.');
+
+  const server = config.PORT ? startHealthServer(config.PORT) : null;
+  const store = createStore(config);
+  await store.init();
+  console.log(`Storage: ${config.DATABASE_URL ? 'PostgreSQL' : config.DB_FILE}`);
+
+  const bot = new TelegramBot(config.BOT_TOKEN, {
+    filepath: false,
+    polling: { autoStart: false, params: { timeout: 30 } },
+  });
+  const router = attach(bot, store, config);
+
+  bot.on('polling_error', (error) => {
+    const status = error.response?.statusCode;
+    if (status === 401 || status === 404) {
+      logError('Telegram rejected BOT_TOKEN', error);
+      process.exit(1);
+    }
+    if (status === 409) {
+      console.warn('409 Conflict: another copy of this bot is polling with the same token.');
+      return;
+    }
+    // Network problems are retried automatically by the library.
+    logError('Polling error', error);
+  });
+  bot.on('error', (error) => logError('Bot error', error));
+
+  await bot.startPolling();
+  bot.setMyCommands(COMMANDS).catch((error) => logError('setMyCommands', error));
+  console.log(`${config.SHOP_NAME} bot is running.`);
+
+  let stopping = false;
+  const shutdown = async (signal) => {
+    if (stopping) return;
+    stopping = true;
+    console.log(`${signal} received, shutting down…`);
+    setTimeout(() => process.exit(0), 8000).unref();
+    try {
+      await bot.stopPolling({ cancel: true });
+      await router.idle();
+      await store.close();
+      server?.close();
+    } catch (error) {
+      logError('Shutdown', error);
+    }
+    process.exit(0);
+  };
+  process.once('SIGINT', () => shutdown('SIGINT'));
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+}
+
+main().catch((error) => {
+  logError('Startup failed', error);
+  process.exit(1);
 });
-
-process.on('unhandledRejection', (reason) => {
-  console.error('Unhandled rejection:', reason);
-});
-
-const shutdown = (signal) => {
-  console.log(`Received ${signal}, stopping polling...`);
-  bot.stopPolling()
-    .then(() => process.exit(0))
-    .catch(() => process.exit(1));
-};
-
-process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));
-
-console.log('Commerce bot started...');
