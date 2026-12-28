@@ -1,5 +1,7 @@
 const TelegramBot = require('node-telegram-bot-api');
 const config = require('./src/config');
+const { registerStartHandlers } = require('./src/handlers/start');
+const { registerCatalogHandlers } = require('./src/handlers/catalog');
 
 const bot = new TelegramBot(config.botToken, {
   polling: {
@@ -8,9 +10,8 @@ const bot = new TelegramBot(config.botToken, {
   },
 });
 
-bot.onText(/\/start/, (msg) => {
-  bot.sendMessage(msg.chat.id, 'Commerce bot is online.');
-});
+registerStartHandlers(bot);
+registerCatalogHandlers(bot);
 
 bot.on('polling_error', (err) => {
   console.error('Polling error:', err.code || err.name, err.message);
