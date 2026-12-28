@@ -1,16 +1,33 @@
-require('dotenv').config();
 const TelegramBot = require('node-telegram-bot-api');
+const config = require('./src/config');
 
-const token = process.env.BOT_TOKEN;
-if (!token) {
-  console.error('Missing BOT_TOKEN in .env');
-  process.exit(1);
-}
-
-const bot = new TelegramBot(token, { polling: true });
+const bot = new TelegramBot(config.botToken, {
+  polling: {
+    interval: 300,
+    params: { timeout: 10 },
+  },
+});
 
 bot.onText(/\/start/, (msg) => {
   bot.sendMessage(msg.chat.id, 'Commerce bot is online.');
 });
+
+bot.on('polling_error', (err) => {
+  console.error('Polling error:', err.code || err.name, err.message);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled rejection:', reason);
+});
+
+const shutdown = (signal) => {
+  console.log(`Received ${signal}, stopping polling...`);
+  bot.stopPolling()
+    .then(() => process.exit(0))
+    .catch(() => process.exit(1));
+};
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
 
 console.log('Commerce bot started...');
