@@ -26,6 +26,7 @@ const config = {
     bank: multiline(process.env.BANK_DETAILS),
   },
   PAGE_SIZE: 6,
+  WEBAPP_URL: String(process.env.WEBAPP_URL || '').trim(),
 };
 
 config.isAdmin = (userId) => config.ADMIN_IDS.includes(Number(userId));

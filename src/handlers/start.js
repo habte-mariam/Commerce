@@ -13,12 +13,20 @@ const HELP = [
   '/cancel stops whatever you are doing.',
 ].join('\n');
 
-function start(app, msg) {
+async function start(app, msg) {
   const name = esc(msg.from.first_name || 'there');
-  return app.ui.send(msg.chat.id, {
+  await app.ui.send(msg.chat.id, {
     text: `👋 Hello ${name}, welcome to <b>${esc(app.config.SHOP_NAME)}</b>!\n\nChoose an option below.`,
     keyboard: mainMenu(app.config.isAdmin(msg.from.id)),
   });
+  // Inline button: reply-keyboard Web App buttons do not send initData.
+  const url = app.config.WEBAPP_URL;
+  if (url?.startsWith('https://') && msg.chat.type === 'private') {
+    await app.ui.send(msg.chat.id, {
+      text: 'You can also shop in the store app.',
+      keyboard: { inline_keyboard: [[{ text: '🛍 Open Store', web_app: { url } }]] },
+    });
+  }
 }
 
 function help(app, msg) {

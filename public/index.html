@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Store</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{color-scheme:light dark;--bg:var(--tg-theme-bg-color,#fff);--fg:var(--tg-theme-text-color,#17212b);--mute:var(--tg-theme-hint-color,#6d7783);--soft:var(--tg-theme-secondary-bg-color,#eef1f4);--act:var(--tg-theme-button-color,#1d6fb8);--on:var(--tg-theme-button-text-color,#fff)}
+@media(prefers-color-scheme:dark){:root{--bg:var(--tg-theme-bg-color,#17212b);--fg:var(--tg-theme-text-color,#f2f4f5);--soft:var(--tg-theme-secondary-bg-color,#232e3c)}}
+*{box-sizing:border-box}
+body{margin:0;padding:12px 16px 140px;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,"Noto Sans Ethiopic",sans-serif}
+button,input,select,textarea{font:inherit;color:inherit;border:0;border-radius:8px;background:var(--soft);padding:10px 14px}
+input,select,textarea{width:100%;margin:0 0 10px}
+.go{background:var(--act);color:var(--on);font-weight:600}
+button:disabled{opacity:.45}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 0;border-bottom:1px solid var(--soft)}
+.row>div:first-child{min-width:0;overflow-wrap:anywhere}
+small{display:block;color:var(--mute)}
+b{font-variant-numeric:tabular-nums}
+.chips{display:flex;gap:8px;overflow-x:auto;margin-bottom:4px}
+.chips button{white-space:nowrap}
+.qty{display:flex;align-items:center;gap:8px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--bg);border-top:1px solid var(--soft);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;background:none;color:var(--mute)}
+nav button.on,.chips .on{color:var(--act);font-weight:700}
+#msg{position:fixed;left:16px;right:16px;bottom:70px;padding:10px 14px;border-radius:8px;background:var(--fg);color:var(--bg)}
+#msg:empty{display:none}
+</style>
+</head>
+<body>
+<main id="view"></main>
+<p id="msg" role="status"></p>
+<nav><button data-v="catalog">Catalog</button><button data-v="cart">Cart</button><button data-v="orders">My orders</button></nav>
+<script>
+const tg = window.Telegram?.WebApp;
+const inTg = Boolean(tg?.initData);
+const dev = new URLSearchParams(location.search).get('dev');
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...kids.filter(Boolean));
+  return node;
+};
+const state = { view: 'catalog', category: '', search: '', page: 0, currency: 'ETB', cart: { items: [], totalCents: 0 }, methods: ['cod'], form: {} };
+const money = (c) => `${(c / 100).toFixed(2)} ${state.currency}`;
+const ERRORS = { UNAUTHORIZED: 'Open the store from the bot in Telegram.', OUT_OF_STOCK: 'Not enough stock. Check your cart.', UNAVAILABLE: 'This item is no longer sold.', EMPTY_CART: 'Your cart is empty.', PRICE_CHANGED: 'The total changed. Check your cart.', CART_FULL: 'Your cart is full.', INVALID: 'Check your name, phone and address.' };
+let busy = false, action = null, seq = 0;
+
+const say = (text) => { $('msg').textContent = text; clearTimeout(say.t); say.t = setTimeout(() => ($('msg').textContent = ''), 4000); };
+const buzz = (type) => tg?.HapticFeedback?.notificationOccurred(type);
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: inTg ? `tma ${tg.initData}` : `dev ${dev}` },
+    body: body && JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+async function run(job) {
+  if (busy) return;
+  busy = true;
+  try { await job(); }
+  catch (e) { buzz('error'); say(ERRORS[e.message] || 'Something went wrong. Try again.'); }
+  finally { busy = false; }
+}
+
+const change = (body) => run(async () => {
+  state.cart = await api('/api/cart', body);
+  buzz('success');
+  await show(state.view);
+});
+
+// Telegram's MainButton inside the app; a normal button in a browser.
+function primary(label, fn) {
+  action = fn;
+  if (inTg) fn ? tg.MainButton.setText(label).show() : tg.MainButton.hide();
+  else if (fn) $('view').append(el('button', { className: 'go', textContent: label, onclick: fn }));
+}
+
+const pager = (data, go) => data.pages > 1 && el('div', { className: 'row' },
+  el('button', { textContent: 'Previous', disabled: data.page === 0, onclick: () => go(data.page - 1) }),
+  el('small', { textContent: `${data.page + 1} of ${data.pages}` }),
+  el('button', { textContent: 'Next', disabled: data.page >= data.pages - 1, onclick: () => go(data.page + 1) }));
+
+const views = {
+  async catalog() {
+    const q = new URLSearchParams({ category: state.category, search: state.search, page: state.page });
+    const data = await api(`/api/products?${q}`);
+    state.methods = data.paymentMethods;
+    const pick = (category) => () => { state.category = category; state.page = 0; show('catalog'); };
+    const chip = (name, label) => el('button', { textContent: label, className: state.category === name ? 'on' : '', onclick: pick(name) });
+    return [
+      el('input', { type: 'search', placeholder: 'Search products', value: state.search, onchange: (e) => { state.search = e.target.value; state.page = 0; show('catalog'); } }),
+      el('div', { className: 'chips' }, chip('', 'All'), ...data.categories.map((c) => chip(c.name, c.name))),
+      ...data.items.map((p) => el('div', { className: 'row' },
+        el('div', {}, el('div', { textContent: p.name }), el('small', { textContent: p.description }), el('b', { textContent: money(p.priceCents) }),
+          el('small', { textContent: p.stock < 1 ? 'Out of stock' : p.stock <= 5 ? `Only ${p.stock} left` : 'In stock' })),
+        el('button', { className: 'go', textContent: 'Add', disabled: p.stock < 1, onclick: () => change({ action: 'add', productId: p.id }) }))),
+      !data.items.length && el('p', { textContent: 'No products found. Try another search or category.' }),
+      pager(data, (page) => { state.page = page; show('catalog'); }),
+    ];
+  },
+  async cart() {
+    const { items, totalCents } = state.cart = await api('/api/cart');
+    if (!items.length) return [el('p', { textContent: 'Your cart is empty. Add something from the catalog.' })];
+    return [
+      ...items.map(({ productId, qty, product }) => {
+        const set = (n) => () => change({ action: 'set', productId, qty: n });
+        return el('div', { className: 'row' },
+          el('div', {}, el('div', { textContent: product?.name || 'No longer sold' }), el('b', { textContent: product ? money(product.priceCents * qty) : '' })),
+          el('div', { className: 'qty' },
+            product && el('button', { textContent: '−', ariaLabel: 'Less', onclick: set(qty - 1) }),
+            product && el('b', { textContent: qty }),
+            product && el('button', { textContent: '+', ariaLabel: 'More', disabled: qty >= product.stock, onclick: set(qty + 1) }),
+            el('button', { textContent: 'Remove', onclick: () => change({ action: 'remove', productId }) })));
+      }),
+      el('div', { className: 'row' }, el('span', { textContent: 'Subtotal' }), el('b', { textContent: money(totalCents) })),
+    ];
+  },
+  async checkout() {
+    const field = (tag, name, props) => el(tag, { ...props, value: state.form[name] || '', oninput: (e) => (state.form[name] = e.target.value) });
+    const NAMES = { cod: 'Cash on delivery', telebirr: 'Telebirr', bank: 'Bank transfer' };
+    state.form.paymentMethod ||= state.methods[0];
+    const select = el('select', { ariaLabel: 'Payment method', onchange: (e) => (state.form.paymentMethod = e.target.value) },
+      ...state.methods.map((m) => el('option', { value: m, textContent: NAMES[m] })));
+    select.value = state.form.paymentMethod;
+    return [
+      field('input', 'name', { placeholder: 'Full name', autocomplete: 'name' }),
+      field('input', 'phone', { placeholder: 'Phone (09… or 07…)', type: 'tel' }),
+      field('textarea', 'address', { placeholder: 'Delivery address' }),
+      field('input', 'note', { placeholder: 'Note (optional)' }),
+      select,
+      el('p', {}, 'Total ', el('b', { textContent: money(state.cart.totalCents) })),
+      el('small', { textContent: 'For Telebirr or bank, get payment details and upload your receipt under My Orders in the bot chat.' }),
+    ];
+  },
+  async orders() {
+    const data = await api(`/api/orders?page=${state.page}`);
+    const words = (s) => s.replaceAll('_', ' ');
+    return [
+      ...data.items.map((o) => el('div', { className: 'row' },
+        el('div', {}, el('div', { textContent: o.id }), el('small', { textContent: o.items.map((i) => `${i.qty} × ${i.name}`).join(', ') }),
+          el('small', { textContent: `Order ${o.status}, payment ${words(o.paymentStatus)}` })),
+        el('b', { textContent: money(o.totalCents) }))),
+      !data.items.length && el('p', { textContent: 'No orders yet.' }),
+      pager(data, (page) => { state.page = page; show('orders'); }),
+    ];
+  },
+};
+
+const placeOrder = () => run(async () => {
+  state.token ||= `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  try {
+    const { created } = await api('/api/orders', { ...state.form, token: state.token, expectedTotalCents: state.cart.totalCents });
+    state.token = '';
+    buzz('success');
+    say(created ? 'Order placed' : 'This order was already placed');
+    await show('orders');
+  } catch (e) {
+    if (['PRICE_CHANGED', 'OUT_OF_STOCK', 'UNAVAILABLE', 'EMPTY_CART'].includes(e.message)) await show('cart');
+    throw e;
+  }
+});
+
+async function show(view) {
+  const mine = ++seq;
+  if (view !== state.view) state.page = 0;
+  state.view = view;
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.v === view));
+  if (inTg) view === 'checkout' ? tg.BackButton.show() : tg.BackButton.hide();
+  primary('', null);
+  try {
+    const nodes = await views[view]();
+    if (mine !== seq) return;
+    $('view').replaceChildren(...nodes.filter(Boolean));
+    if (view === 'cart' && state.cart.items.length) primary(`Checkout, ${money(state.cart.totalCents)}`, () => show('checkout'));
+    if (view === 'checkout') primary('Place order', placeOrder);
+  } catch (e) {
+    say(ERRORS[e.message] || 'Could not load. Check your connection and tap the tab again.');
+  }
+}
+
+document.querySelectorAll('nav button').forEach((b) => (b.onclick = () => show(b.dataset.v)));
+if (inTg) {
+  tg.ready();
+  tg.expand();
+  tg.MainButton.onClick(() => action?.());
+  tg.BackButton.onClick(() => show('cart'));
+}
+run(async () => {
+  const [cart] = await Promise.all([api('/api/cart'), api('/api/products').then((d) => (state.methods = d.paymentMethods))]);
+  state.cart = cart;
+  state.currency = cart.currency;
+  await show('catalog');
+});
+</script>
+</body>
+</html>
