@@ -7,6 +7,8 @@ const config = require('./src/config');
 const { createStore } = require('./src/db');
 const { attach } = require('./src/bot');
 const { startHealthServer } = require('./src/health');
+const { createApi } = require('./src/webapp/api');
+const { createUi } = require('./src/utils/ui');
 const { logError } = require('./src/utils/log');
 
 process.on('unhandledRejection', (reason) => logError('Unhandled rejection', reason));
@@ -30,7 +32,8 @@ async function main() {
   if (!config.BOT_TOKEN) throw new Error('BOT_TOKEN is missing. Copy .env.example to .env and fill it in.');
   if (!config.ADMIN_IDS.length) console.warn('ADMIN_IDS is empty: nobody can use /admin. Send /myid to the bot.');
 
-  const server = config.PORT ? startHealthServer(config.PORT) : null;
+  let api;
+  const server = config.PORT ? startHealthServer(config.PORT, () => api) : null;
   const store = createStore(config);
   await store.init();
   console.log(`Storage: ${config.DATABASE_URL ? 'PostgreSQL' : config.DB_FILE}`);
@@ -40,6 +43,7 @@ async function main() {
     polling: { autoStart: false, params: { timeout: 30 } },
   });
   const router = attach(bot, store, config);
+  api = createApi({ store, config, ui: createUi(bot, config) });
 
   bot.on('polling_error', (error) => {
     const status = error.response?.statusCode;
