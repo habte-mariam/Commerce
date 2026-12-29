@@ -97,6 +97,13 @@ npm run migrate:pg
 
 On first start, an older `commerce.json` is converted and the original is saved as `commerce.json.backup-<time>`. Check products and orders afterwards. Products without a stock count start at 0.
 
+## Storage and test data
+
+Set `DATABASE_URL` in Render to a PostgreSQL database. Without it, `data/commerce.json` is erased on each restart or deploy of a free instance. Check that the database plan itself does not expire.
+
+Remove test records (dry run first, then add `--yes`):
+`node scripts/cleanup-test-data.js --order ORD-261229-0001 --product 3`
+
 ## Telegram Mini App
 
 The same Node service serves the store at `/app` and its API under `/api/`.

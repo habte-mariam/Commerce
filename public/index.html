@@ -44,7 +44,7 @@ const el = (tag, props = {}, ...kids) => {
 };
 const state = { view: 'catalog', category: '', search: '', page: 0, currency: 'ETB', cart: { items: [], totalCents: 0 }, methods: ['cod'], form: {} };
 const money = (c) => `${(c / 100).toFixed(2)} ${state.currency}`;
-const ERRORS = { UNAUTHORIZED: 'Open the store from the bot in Telegram.', OUT_OF_STOCK: 'Not enough stock. Check your cart.', UNAVAILABLE: 'This item is no longer sold.', EMPTY_CART: 'Your cart is empty.', PRICE_CHANGED: 'The total changed. Check your cart.', CART_FULL: 'Your cart is full.', INVALID: 'Check your name, phone and address.' };
+const ERRORS = { UNAUTHORIZED: 'Open the store from the bot in Telegram.', OUT_OF_STOCK: 'Not enough stock. Check your cart.', UNAVAILABLE: 'This item is no longer sold.', EMPTY_CART: 'Your cart is empty.', PRICE_CHANGED: 'The total changed. Check your cart.', CART_FULL: 'Your cart is full.', BAD_FILE: 'Use a JPEG or PNG photo.', TOO_LARGE: 'The photo must be under 5 MB.', FORBIDDEN: 'Admins only.' };
 let busy = false, action = null, seq = 0;
 
 const say = (text) => { $('msg').textContent = text; clearTimeout(say.t); say.t = setTimeout(() => ($('msg').textContent = ''), 4000); };
@@ -57,7 +57,7 @@ async function api(path, body) {
     body: body instanceof Blob ? body : body && JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error);
+  if (!res.ok) throw Object.assign(new Error(data.error), { fields: data.details?.fields });
   return data;
 }
 
@@ -65,7 +65,7 @@ async function run(job) {
   if (busy) return;
   busy = true;
   try { await job(); }
-  catch (e) { buzz('error'); say(ERRORS[e.message] || 'Something went wrong. Try again.'); }
+  catch (e) { buzz('error'); say(e.fields ? `Check: ${e.fields.join(', ').replace('priceCents', 'price (like 30000 or 30k)')}` : ERRORS[e.message] || `Something went wrong (${e.message || 'no connection'}). Try again.`); }
   finally { busy = false; }
 }
 
@@ -169,11 +169,22 @@ const views = {
       scrollTo(0, 0);
     });
     const edit = (p = {}) => {
-      const fields = { name: p.name, price: p.priceCents ? String(p.priceCents / 100) : '', stock: String(p.stock ?? ''), category: p.category, description: p.description };
-      const inputs = Object.entries(fields).map(([k, value]) => el('input', { name: k, placeholder: k, ariaLabel: k, value: value || '' }));
-      const save = button('Save product');
-      $('view').replaceChildren(...inputs, save);
-      save.onclick = () => act('/api/admin/products', { id: p.id, ...Object.fromEntries(inputs.map((i) => [i.name, i.value])) })();
+      const fields = [
+        ['name', 'Name', p.name], ['price', 'Price, for example 30000 or 30k', p.priceCents ? p.priceCents / 100 : ''],
+        ['stock', 'Stock', p.stock ?? ''], ['category', 'Category', p.category], ['description', 'Description', p.description],
+      ];
+      const inputs = fields.map(([name, label, value]) => el('input', { name, placeholder: label, ariaLabel: label, value: value ?? '' }));
+      const file = el('input', { type: 'file', accept: 'image/jpeg,image/png' });
+      const save = el('button', { className: 'go', textContent: 'Save product' });
+      save.onclick = () => run(async () => {
+        const saved = await api('/api/admin/products', { id: p.id, ...Object.fromEntries(inputs.map((i) => [i.name, i.value])) });
+        p = saved; // a retry after a failed photo upload must not create a second product
+        if (file.files[0]) await api(`/api/admin/products/${saved.id}/photo`, file.files[0]);
+        buzz('success');
+        say('Product saved');
+        await show('admin');
+      });
+      $('view').replaceChildren(...inputs, el('label', {}, 'Photo (optional)', file), save, button('Cancel', () => show('admin')));
     };
     return [
       button('Add product', () => edit()),

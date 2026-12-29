@@ -33,10 +33,22 @@ async function readJson(req) {
   throw fail(400, 'BAD_JSON');
 }
 
+function normalizePrice(value) {
+  const text = String(value ?? '').trim();
+  const short = text.match(/^(\d+(?:\.\d+)?)\s*k$/i);
+  return short ? (Number(short[1]) * 1000).toFixed(2) : text;
+}
+
+async function readImage(req) {
+  const type = req.headers['content-type'];
+  if (!['image/jpeg', 'image/png'].includes(type)) throw fail(415, 'BAD_FILE');
+  return { type, data: await readBody(req, 5 * 1024 * 1024) };
+}
+
 function productInput(body) {
   const data = {
     name: v.validateProductName(body.name),
-    priceCents: v.parsePrice(body.price),
+    priceCents: v.parsePrice(normalizePrice(body.price)),
     stock: v.parseStock(body.stock),
     category: v.validateCategory(body.category),
   };
@@ -151,12 +163,10 @@ function createApi({ store, config, ui, bot, env = process.env }) {
   });
 
   async function uploadReceipt(req, user, id) {
-    const type = req.headers['content-type'];
-    if (!['image/jpeg', 'image/png'].includes(type)) throw fail(415, 'BAD_FILE');
     const order = await store.getOrder(id);
     if (!order || order.userId !== user.id) throw fail(404, 'NOT_FOUND');
     if (!canUploadReceipt(order)) throw fail(409, 'NOT_ALLOWED');
-    const image = await readBody(req, 5 * 1024 * 1024);
+    const { type, data: image } = await readImage(req);
     // Sending the image to the customer's chat gives us a Telegram file_id to store.
     const sent = await bot.sendPhoto(user.id, image, { caption: `Receipt for ${order.id}` }, { filename: 'receipt', contentType: type });
     const photo = sent.photo[sent.photo.length - 1];
@@ -183,6 +193,16 @@ function createApi({ store, config, ui, bot, env = process.env }) {
       if (photo) {
         const product = await store.getProduct(Number(photo[1]));
         return await sendImage(bot, res, product?.photoId, 'public, max-age=300');
+      }
+      const upload = req.method === 'POST' && url.pathname.match(/^\/api\/admin\/products\/(\d+)\/photo$/);
+      if (upload) {
+        if (!auth.isAdmin) return send(403, { error: 'FORBIDDEN' });
+        const product = await store.getProduct(Number(upload[1]));
+        if (!product) return send(404, { error: 'NOT_FOUND' });
+        const { type, data } = await readImage(req);
+        const sent = await bot.sendPhoto(auth.user.id, data, { caption: `Photo for ${product.name}` }, { filename: 'product', contentType: type });
+        const photoId = sent.photo[sent.photo.length - 1].file_id;
+        return send(200, publicProduct(await store.updateProduct(product.id, { photoId })));
       }
       const [, adminPath, id, verb] = url.pathname.match(/^\/api\/(admin\/)?orders\/([\w-]+)\/(receipt|status|review)$/) || [];
       const route = id || routes[`${req.method} ${url.pathname}`];
@@ -220,4 +240,4 @@ function createApi({ store, config, ui, bot, env = process.env }) {
   };
 }
 
-module.exports = { createApi };
+module.exports = { createApi, normalizePrice };

@@ -9,6 +9,7 @@ const { attach } = require('./src/bot');
 const { startHealthServer } = require('./src/health');
 const { createApi } = require('./src/webapp/api');
 const { createUi } = require('./src/utils/ui');
+const { createConflictHandler } = require('./src/polling');
 const { logError } = require('./src/utils/log');
 
 process.on('unhandledRejection', (reason) => logError('Unhandled rejection', reason));
@@ -36,7 +37,10 @@ async function main() {
   const server = config.PORT ? startHealthServer(config.PORT, () => api) : null;
   const store = createStore(config);
   await store.init();
-  console.log(`Storage: ${config.DATABASE_URL ? 'PostgreSQL' : config.DB_FILE}`);
+  console.log(`Storage: ${config.DATABASE_URL ? 'PostgreSQL (connected)' : config.DB_FILE}`);
+  if (!config.DATABASE_URL && process.env.RENDER) {
+    console.warn('WARNING: DATABASE_URL is not set. This file is ephemeral on Render free: orders and products are lost on restart or deploy.');
+  }
 
   const bot = new TelegramBot(config.BOT_TOKEN, {
     filepath: false,
@@ -45,6 +49,8 @@ async function main() {
   const router = attach(bot, store, config);
   api = createApi({ store, config, bot, ui: createUi(bot, config) });
 
+  const conflicts = createConflictHandler(bot);
+
   bot.on('polling_error', (error) => {
     const status = error.response?.statusCode;
     if (status === 401 || status === 404) {
@@ -52,7 +58,7 @@ async function main() {
       process.exit(1);
     }
     if (status === 409) {
-      console.warn('409 Conflict: another copy of this bot is polling with the same token.');
+      conflicts.conflict();
       return;
     }
     // Network problems are retried automatically by the library.
@@ -60,6 +66,7 @@ async function main() {
   });
   bot.on('error', (error) => logError('Bot error', error));
 
+  await bot.deleteWebHook().catch((error) => logError('deleteWebHook', error));
   await bot.startPolling();
   bot.setMyCommands(COMMANDS).catch((error) => logError('setMyCommands', error));
   console.log(`${config.SHOP_NAME} bot is running.`);
@@ -68,6 +75,7 @@ async function main() {
   const shutdown = async (signal) => {
     if (stopping) return;
     stopping = true;
+    conflicts.stop();
     console.log(`${signal} received, shutting down…`);
     setTimeout(() => process.exit(0), 8000).unref();
     try {
