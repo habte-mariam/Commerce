@@ -24,6 +24,11 @@ b{font-variant-numeric:tabular-nums}
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--bg);border-top:1px solid var(--soft);padding-bottom:env(safe-area-inset-bottom)}
 nav button{flex:1;background:none;color:var(--mute)}
 nav button.on,.chips .on{color:var(--act);font-weight:700}
+.gallery{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;width:96px;border-radius:8px}
+.gallery img{flex:none;width:96px;height:96px;object-fit:cover;scroll-snap-align:start}
+.thumbs{display:flex;gap:4px;flex-wrap:wrap;margin:4px 0}
+.thumbs button{padding:2px}
+.thumbs img{display:block;width:36px;height:36px;object-fit:cover}
 #msg{position:fixed;left:16px;right:16px;bottom:70px;padding:10px 14px;border-radius:8px;background:var(--fg);color:var(--bg)}
 #msg:empty{display:none}
 </style>
@@ -44,7 +49,7 @@ const el = (tag, props = {}, ...kids) => {
 };
 const state = { view: 'catalog', category: '', search: '', page: 0, currency: 'ETB', cart: { items: [], totalCents: 0 }, methods: ['cod'], form: {} };
 const money = (c) => `${(c / 100).toFixed(2)} ${state.currency}`;
-const ERRORS = { UNAUTHORIZED: 'Open the store from the bot in Telegram.', OUT_OF_STOCK: 'Not enough stock. Check your cart.', UNAVAILABLE: 'This item is no longer sold.', EMPTY_CART: 'Your cart is empty.', PRICE_CHANGED: 'The total changed. Check your cart.', CART_FULL: 'Your cart is full.', BAD_FILE: 'Use a JPEG or PNG photo.', TOO_LARGE: 'The photo must be under 5 MB.', FORBIDDEN: 'Admins only.' };
+const ERRORS = { UNAUTHORIZED: 'Open the store from the bot in Telegram.', OUT_OF_STOCK: 'Not enough stock. Check your cart.', UNAVAILABLE: 'This item is no longer sold.', EMPTY_CART: 'Your cart is empty.', PRICE_CHANGED: 'The total changed. Check your cart.', CART_FULL: 'Your cart is full.', BAD_FILE: 'Use a JPEG or PNG photo.', TOO_LARGE: 'The photo must be under 5 MB.', FORBIDDEN: 'Admins only.', BOT_BLOCKED: 'Send /start to the bot, then try again.', TELEGRAM_UNAVAILABLE: 'Telegram did not respond. Try again.' };
 let busy = false, action = null, seq = 0;
 
 const say = (text) => { $('msg').textContent = text; clearTimeout(say.t); say.t = setTimeout(() => ($('msg').textContent = ''), 4000); };
@@ -57,7 +62,7 @@ async function api(path, body) {
     body: body instanceof Blob ? body : body && JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error), { fields: data.details?.fields });
+  if (!res.ok) throw Object.assign(new Error(data.error), { fields: data.details?.fields, reason: data.details?.reason });
   return data;
 }
 
@@ -65,7 +70,7 @@ async function run(job) {
   if (busy) return;
   busy = true;
   try { await job(); }
-  catch (e) { buzz('error'); say(e.fields ? `Check: ${e.fields.join(', ').replace('priceCents', 'price (like 30000 or 30k)')}` : ERRORS[e.message] || `Something went wrong (${e.message || 'no connection'}). Try again.`); }
+  catch (e) { buzz('error'); say(e.reason ? `Telegram rejected the photo: ${e.reason}` : e.fields ? `Check: ${e.fields.join(', ').replace('priceCents', 'price (like 30000 or 30k)')}` : ERRORS[e.message] || `Something went wrong (${e.message || 'no connection'}). Try again.`); }
   finally { busy = false; }
 }
 
@@ -87,6 +92,27 @@ const pager = (data, go) => data.pages > 1 && el('div', { className: 'row' },
   el('small', { textContent: `${data.page + 1} of ${data.pages}` }),
   el('button', { textContent: 'Next', disabled: data.page >= data.pages - 1, onclick: () => go(data.page + 1) }));
 
+function gallery(p) {
+  if (!p.photos.length) return null;
+  const strip = el('div', { className: 'gallery' }, ...p.photos.map((src) => el('img', { src, alt: p.name, loading: 'lazy' })));
+  return el('div', {}, strip, p.photos.length > 1 && el('div', { className: 'thumbs' }, ...p.photos.map((src, n) =>
+    el('button', { ariaLabel: `Photo ${n + 1}`, onclick: () => strip.scrollTo({ left: n * strip.clientWidth, behavior: 'smooth' }) }, el('img', { src, alt: '' })))));
+}
+
+// Phone photos can exceed Telegram's size limits, so send a smaller JPEG.
+async function shrink(file, max = 1600) {
+  const img = el('img', { src: URL.createObjectURL(file) });
+  try { await img.decode(); } catch { throw new Error('BAD_FILE'); }
+  const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+  const canvas = el('canvas', { width: Math.round(img.naturalWidth * scale), height: Math.round(img.naturalHeight * scale) });
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  URL.revokeObjectURL(img.src);
+  return new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.85));
+}
+
 const views = {
   async catalog() {
     const q = new URLSearchParams({ category: state.category, search: state.search, page: state.page });
@@ -98,7 +124,7 @@ const views = {
       el('input', { type: 'search', placeholder: 'Search products', value: state.search, onchange: (e) => { state.search = e.target.value; state.page = 0; show('catalog'); } }),
       el('div', { className: 'chips' }, chip('', 'All'), ...data.categories.map((c) => chip(c.name, c.name))),
       ...data.items.map((p) => el('div', { className: 'row' },
-        el('div', {}, p.hasPhoto && el('img', { src: `/api/photo/${p.id}`, alt: '', width: 72, height: 72, loading: 'lazy' }), el('div', { textContent: p.name }), el('small', { textContent: p.description }), el('b', { textContent: money(p.priceCents) }),
+        el('div', {}, gallery(p), el('div', { textContent: p.name }), el('small', { textContent: p.description }), el('b', { textContent: money(p.priceCents) }),
           el('small', { textContent: p.stock < 1 ? 'Out of stock' : p.stock <= 5 ? `Only ${p.stock} left` : 'In stock' })),
         el('button', { className: 'go', textContent: 'Add', disabled: p.stock < 1, onclick: () => change({ action: 'add', productId: p.id }) }))),
       !data.items.length && el('p', { textContent: 'No products found. Try another search or category.' }),
@@ -148,7 +174,7 @@ const views = {
         el('div', {}, el('div', { textContent: o.id }), el('small', { textContent: o.items.map((i) => `${i.qty} × ${i.name}`).join(', ') }),
           el('small', { textContent: `Order ${o.status}, payment ${words(o.paymentStatus)}` }),
           o.paymentMethod !== 'cod' && ['pending', 'confirmed'].includes(o.status) && o.paymentStatus !== 'approved' && el('label', {}, 'Upload receipt photo', el('input', { type: 'file', accept: 'image/jpeg,image/png', onchange: (e) => run(async () => {
-            await api(`/api/orders/${o.id}/receipt`, e.target.files[0]);
+            await api(`/api/orders/${o.id}/receipt`, await shrink(e.target.files[0], 2000));
             say('Receipt sent'); await show('orders');
           }) }))),
         el('b', { textContent: money(o.totalCents) }))),
@@ -174,17 +200,26 @@ const views = {
         ['stock', 'Stock', p.stock ?? ''], ['category', 'Category', p.category], ['description', 'Description', p.description],
       ];
       const inputs = fields.map(([name, label, value]) => el('input', { name, placeholder: label, ariaLabel: label, value: value ?? '' }));
-      const file = el('input', { type: 'file', accept: 'image/jpeg,image/png' });
+      const preview = el('div', { className: 'thumbs' });
+      const show5 = (sources) => preview.replaceChildren(...sources.map((src) => el('img', { src, alt: '' })));
+      show5(p.photos || []);
+      const file = el('input', { type: 'file', multiple: true, accept: 'image/jpeg,image/png', onchange: () => {
+        if (file.files.length > 5) { file.value = ''; say('Choose up to 5 photos.'); }
+        show5([...file.files].map((f) => URL.createObjectURL(f)));
+      } });
       const save = el('button', { className: 'go', textContent: 'Save product' });
       save.onclick = () => run(async () => {
         const saved = await api('/api/admin/products', { id: p.id, ...Object.fromEntries(inputs.map((i) => [i.name, i.value])) });
         p = saved; // a retry after a failed photo upload must not create a second product
-        if (file.files[0]) await api(`/api/admin/products/${saved.id}/photo`, file.files[0]);
+        for (const [n, f] of [...file.files].entries()) {
+          say(`Uploading photo ${n + 1} of ${file.files.length}`);
+          await api(`/api/admin/products/${saved.id}/photo${n ? '' : '?replace=1'}`, await shrink(f));
+        }
         buzz('success');
         say('Product saved');
         await show('admin');
       });
-      $('view').replaceChildren(...inputs, el('label', {}, 'Photo (optional)', file), save, button('Cancel', () => show('admin')));
+      $('view').replaceChildren(...inputs, el('label', {}, 'Up to 5 photos (new ones replace the old)', file), preview, save, button('Cancel', () => show('admin')));
     };
     return [
       button('Add product', () => edit()),

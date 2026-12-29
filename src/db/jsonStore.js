@@ -5,7 +5,7 @@ const path = require('path');
 const rules = require('./rules');
 const { emptyState, migrateLegacy } = require('./legacy');
 
-const EDITABLE = ['name', 'description', 'priceCents', 'stock', 'category', 'photoId'];
+const EDITABLE = ['name', 'description', 'priceCents', 'stock', 'category', 'photoId', 'photos'];
 
 function paginate(all, page = 0, pageSize = 6) {
   const pages = Math.max(1, Math.ceil(all.length / pageSize));

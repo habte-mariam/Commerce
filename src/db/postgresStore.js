@@ -47,9 +47,11 @@ CREATE TABLE IF NOT EXISTS sessions (
   data JSONB NOT NULL
 );
 CREATE SEQUENCE IF NOT EXISTS order_seq;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS photos JSONB;
 `;
 
 const PRODUCT_COLUMNS = {
+  photos: 'photos',
   name: 'name',
   description: 'description',
   priceCents: 'price_cents',
@@ -74,6 +76,7 @@ const toProduct = (row) =>
         stock: row.stock,
         category: row.category,
         photoId: row.photo_id,
+        photos: row.photos || [],
         active: row.active,
       }
     : null;
@@ -208,7 +211,7 @@ class PostgresStore {
     const params = [toId(id)];
     for (const [key, column] of Object.entries(PRODUCT_COLUMNS)) {
       if (patch[key] === undefined) continue;
-      params.push(patch[key]);
+      params.push(key === 'photos' ? JSON.stringify(patch[key]) : patch[key]);
       sets.push(`${column} = $${params.length}`);
     }
     if (!sets.length) return this.getProduct(id);
