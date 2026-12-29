@@ -42,4 +42,6 @@ test('auth guard, checkout, idempotency and order privacy', async (t) => {
   assert.strictEqual(again.data.created, false);
   assert.strictEqual((await store.getProduct(id)).stock, 1);
   assert.strictEqual((await call('/api/orders', 2)).data.items.length, 0);
+  assert.strictEqual((await call('/api/admin/orders', 2)).status, 403);
+  assert.strictEqual((await call(`/api/admin/orders/${first.data.order.id}/status`, 2, { status: 'cancelled' })).status, 403);
 });

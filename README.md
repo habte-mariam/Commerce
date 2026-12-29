@@ -96,3 +96,15 @@ npm run migrate:pg
 ## Old data
 
 On first start, an older `commerce.json` is converted and the original is saved as `commerce.json.backup-<time>`. Check products and orders afterwards. Products without a stock count start at 0.
+
+## Telegram Mini App
+
+The same Node service serves the store at `/app` and its API under `/api/`.
+
+1. Set `WEBAPP_URL=https://YOUR-SERVICE.onrender.com/app` in Render.
+2. In @BotFather: `/mybots` → Bot Settings → Menu Button → send the same URL.
+3. Send `/start` and tap **Open Store**.
+
+API requests carry Telegram `initData`, verified with `BOT_TOKEN` and valid for one hour. Reopen the app if it expires. Admin routes require an ID in `ADMIN_IDS`.
+
+Local browser test (use a separate test bot token): `WEBAPP_DEV_MOCK=true PORT=3000 npm start`, then open `http://localhost:3000/app?dev=YOUR_ID`.

@@ -43,7 +43,7 @@ async function main() {
     polling: { autoStart: false, params: { timeout: 30 } },
   });
   const router = attach(bot, store, config);
-  api = createApi({ store, config, ui: createUi(bot, config) });
+  api = createApi({ store, config, bot, ui: createUi(bot, config) });
 
   bot.on('polling_error', (error) => {
     const status = error.response?.statusCode;

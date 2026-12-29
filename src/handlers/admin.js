@@ -120,16 +120,19 @@ async function setStatus(app, target, id, status) {
   return `Marked ${status}. Customer notified.`;
 }
 
+async function notifyReview(app, order, approve) {
+  if (!order.userId) return;
+  await app.ui.safeSend(order.userId, {
+    text: approve
+      ? `✅ Payment received. Order ${esc(order.id)} is confirmed.`
+      : `⚠️ We could not verify the payment for ${esc(order.id)}. Please upload a valid receipt.`,
+    keyboard: approve ? undefined : inline([[btn('📎 Upload receipt', `o:rc:${order.id}`)]]),
+  });
+}
+
 async function review(app, target, id, rev, approve) {
   const { order, changed } = await app.store.reviewPayment(id, approve, rev);
-  if (changed && order.userId) {
-    await app.ui.safeSend(order.userId, {
-      text: approve
-        ? `✅ Payment received. Order ${esc(order.id)} is confirmed.`
-        : `⚠️ We could not verify the payment for ${esc(order.id)}. Please upload a valid receipt.`,
-      keyboard: approve ? undefined : inline([[btn('📎 Upload receipt', `o:rc:${order.id}`)]]),
-    });
-  }
+  if (changed) await notifyReview(app, order, approve);
   // Receipt photos keep their image; text screens are redrawn with the new state.
   if (target.message.text === undefined) {
     await app.ui.removeButtons(target);
@@ -172,6 +175,8 @@ async function setStatusCommand(app, chatId, args) {
 }
 
 module.exports = {
+  changeStatus,
+  notifyReview,
   menu,
   stats,
   orders,

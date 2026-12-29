@@ -108,6 +108,10 @@ async function onReceipt(app, msg, session) {
   const { order, duplicateOf } = result;
 
   await app.ui.send(chatId, { text: `✅ Receipt received for ${esc(order.id)}. We will check it soon.` });
+  return announceReceipt(app, order, receipt, duplicateOf);
+}
+
+function announceReceipt(app, order, receipt, duplicateOf) {
   const screen = { text: receiptCaption(order, duplicateOf), keyboard: reviewKeyboard(order) };
   return Promise.all(app.config.ADMIN_IDS.map((id) => app.ui.sendFile(id, receipt, screen)));
 }
@@ -130,6 +134,7 @@ async function cancel(app, userId, target, id) {
 }
 
 module.exports = {
+  announceReceipt,
   list,
   detail,
   requestReceipt,

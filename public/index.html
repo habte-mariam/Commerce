@@ -31,7 +31,7 @@ nav button.on,.chips .on{color:var(--act);font-weight:700}
 <body>
 <main id="view"></main>
 <p id="msg" role="status"></p>
-<nav><button data-v="catalog">Catalog</button><button data-v="cart">Cart</button><button data-v="orders">My orders</button></nav>
+<nav><button data-v="catalog">Catalog</button><button data-v="cart">Cart</button><button data-v="orders">My orders</button><button data-v="admin" hidden>Admin</button></nav>
 <script>
 const tg = window.Telegram?.WebApp;
 const inTg = Boolean(tg?.initData);
@@ -53,8 +53,8 @@ const buzz = (type) => tg?.HapticFeedback?.notificationOccurred(type);
 async function api(path, body) {
   const res = await fetch(path, {
     method: body ? 'POST' : 'GET',
-    headers: { Authorization: inTg ? `tma ${tg.initData}` : `dev ${dev}` },
-    body: body && JSON.stringify(body),
+    headers: { Authorization: inTg ? `tma ${tg.initData}` : `dev ${dev}`, ...(body instanceof Blob && { 'Content-Type': body.type }) },
+    body: body instanceof Blob ? body : body && JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error);
@@ -91,14 +91,14 @@ const views = {
   async catalog() {
     const q = new URLSearchParams({ category: state.category, search: state.search, page: state.page });
     const data = await api(`/api/products?${q}`);
-    state.methods = data.paymentMethods;
+    state.methods = data.paymentMethods; state.details = data.paymentDetails;
     const pick = (category) => () => { state.category = category; state.page = 0; show('catalog'); };
     const chip = (name, label) => el('button', { textContent: label, className: state.category === name ? 'on' : '', onclick: pick(name) });
     return [
       el('input', { type: 'search', placeholder: 'Search products', value: state.search, onchange: (e) => { state.search = e.target.value; state.page = 0; show('catalog'); } }),
       el('div', { className: 'chips' }, chip('', 'All'), ...data.categories.map((c) => chip(c.name, c.name))),
       ...data.items.map((p) => el('div', { className: 'row' },
-        el('div', {}, el('div', { textContent: p.name }), el('small', { textContent: p.description }), el('b', { textContent: money(p.priceCents) }),
+        el('div', {}, p.hasPhoto && el('img', { src: `/api/photo/${p.id}`, alt: '', width: 72, height: 72, loading: 'lazy' }), el('div', { textContent: p.name }), el('small', { textContent: p.description }), el('b', { textContent: money(p.priceCents) }),
           el('small', { textContent: p.stock < 1 ? 'Out of stock' : p.stock <= 5 ? `Only ${p.stock} left` : 'In stock' })),
         el('button', { className: 'go', textContent: 'Add', disabled: p.stock < 1, onclick: () => change({ action: 'add', productId: p.id }) }))),
       !data.items.length && el('p', { textContent: 'No products found. Try another search or category.' }),
@@ -136,7 +136,8 @@ const views = {
       field('input', 'note', { placeholder: 'Note (optional)' }),
       select,
       el('p', {}, 'Total ', el('b', { textContent: money(state.cart.totalCents) })),
-      el('small', { textContent: 'For Telebirr or bank, get payment details and upload your receipt under My Orders in the bot chat.' }),
+      ...Object.entries(state.details || {}).filter(([, text]) => text).map(([m, text]) => el('p', { style: 'white-space:pre-line', textContent: `${NAMES[m]}:\n${text}` })),
+      el('small', { textContent: 'For Telebirr or bank, pay first, place the order, then upload your receipt under My orders.' }),
     ];
   },
   async orders() {
@@ -145,10 +146,46 @@ const views = {
     return [
       ...data.items.map((o) => el('div', { className: 'row' },
         el('div', {}, el('div', { textContent: o.id }), el('small', { textContent: o.items.map((i) => `${i.qty} × ${i.name}`).join(', ') }),
-          el('small', { textContent: `Order ${o.status}, payment ${words(o.paymentStatus)}` })),
+          el('small', { textContent: `Order ${o.status}, payment ${words(o.paymentStatus)}` }),
+          o.paymentMethod !== 'cod' && ['pending', 'confirmed'].includes(o.status) && o.paymentStatus !== 'approved' && el('label', {}, 'Upload receipt photo', el('input', { type: 'file', accept: 'image/jpeg,image/png', onchange: (e) => run(async () => {
+            await api(`/api/orders/${o.id}/receipt`, e.target.files[0]);
+            say('Receipt sent'); await show('orders');
+          }) }))),
         el('b', { textContent: money(o.totalCents) }))),
       !data.items.length && el('p', { textContent: 'No orders yet.' }),
       pager(data, (page) => { state.page = page; show('orders'); }),
+    ];
+  },
+  async admin() {
+    const [data, shop] = await Promise.all([api(`/api/admin/orders?page=${state.page}`), api(`/api/products?page=${state.productPage || 0}`)]);
+    const act = (path, body) => () => run(async () => { await api(path, body); buzz('success'); await show('admin'); });
+    const button = (textContent, onclick) => el('button', { textContent, onclick });
+    const receipt = (o) => () => run(async () => {
+      const res = await fetch(`/api/admin/orders/${o.id}/receipt`, { headers: { Authorization: inTg ? `tma ${tg.initData}` : `dev ${dev}` } });
+      if (!res.ok) throw new Error();
+      const blob = await res.blob();
+      if (blob.type === 'application/pdf') return say('This receipt is a PDF. Open it in the bot chat.');
+      $('view').prepend(el('img', { src: URL.createObjectURL(blob), alt: `Receipt for ${o.id}`, style: 'max-width:100%' }));
+      scrollTo(0, 0);
+    });
+    const edit = (p = {}) => {
+      const fields = { name: p.name, price: p.priceCents ? String(p.priceCents / 100) : '', stock: String(p.stock ?? ''), category: p.category, description: p.description };
+      const inputs = Object.entries(fields).map(([k, value]) => el('input', { name: k, placeholder: k, ariaLabel: k, value: value || '' }));
+      const save = button('Save product');
+      $('view').replaceChildren(...inputs, save);
+      save.onclick = () => act('/api/admin/products', { id: p.id, ...Object.fromEntries(inputs.map((i) => [i.name, i.value])) })();
+    };
+    return [
+      button('Add product', () => edit()),
+      ...data.items.map((o) => el('div', {},
+        el('p', {}, `${o.id}, ${o.name}, ${o.phone}, ${money(o.totalCents)}`, el('small', { textContent: `${o.address}. ${o.status}, ${o.paymentStatus}` })),
+        o.hasReceipt && button('View receipt', receipt(o)),
+        o.paymentStatus === 'awaiting_review' && button('Approve', act(`/api/admin/orders/${o.id}/review`, { approve: true, rev: o.receiptRev })),
+        o.paymentStatus === 'awaiting_review' && button('Reject', act(`/api/admin/orders/${o.id}/review`, { approve: false, rev: o.receiptRev })),
+        ...({ pending: ['confirmed', 'cancelled'], confirmed: ['delivered', 'cancelled'] }[o.status] || []).map((status) => button(`Mark ${status}`, act(`/api/admin/orders/${o.id}/status`, { status }))))),
+      pager(data, (page) => { state.page = page; show('admin'); }),
+      ...shop.items.map((p) => el('div', { className: 'row' }, el('div', { textContent: `${p.name} (${p.stock})` }), button('Edit', () => edit(p)))),
+      pager(shop, (page) => { state.productPage = page; show('admin'); }),
     ];
   },
 };
@@ -193,10 +230,11 @@ if (inTg) {
   tg.BackButton.onClick(() => show('cart'));
 }
 run(async () => {
-  const [cart] = await Promise.all([api('/api/cart'), api('/api/products').then((d) => (state.methods = d.paymentMethods))]);
+  const [cart] = await Promise.all([api('/api/cart'), api('/api/products').then((d) => { state.methods = d.paymentMethods; state.details = d.paymentDetails; })]);
   state.cart = cart;
   state.currency = cart.currency;
   await show('catalog');
+  document.querySelector('[data-v=admin]').hidden = !(await api('/api/me')).isAdmin;
 });
 </script>
 </body>

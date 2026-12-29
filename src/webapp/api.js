@@ -3,28 +3,59 @@ const { authenticate } = require('./auth');
 const v = require('../utils/validate');
 const { inline, btn } = require('../utils/keyboards');
 const { orderText } = require('../utils/format');
+const admin = require('../handlers/admin');
+const { announceReceipt } = require('../handlers/myOrders');
+const { canUploadReceipt, STATUSES } = require('../db/rules');
 const { logError } = require('../utils/log');
 
 const fail = (status, code, details) => Object.assign(new Error(code), { status, code, details });
 const publicProduct = ({ photoId, ...p }) => ({ ...p, hasPhoto: Boolean(photoId) });
 const publicOrder = ({ token, receipt, ...o }) => ({ ...o, hasReceipt: Boolean(receipt) });
 
-async function readJson(req) {
+async function readBody(req, limit) {
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 16 * 1024) throw fail(413, 'TOO_LARGE');
+    if (size > limit) throw fail(413, 'TOO_LARGE');
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
+}
+
+async function readJson(req) {
   try {
-    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const body = JSON.parse((await readBody(req, 16 * 1024)).toString('utf8'));
     if (body && typeof body === 'object') return body;
-  } catch {}
+  } catch (error) {
+    if (error.status) throw error;
+  }
   throw fail(400, 'BAD_JSON');
 }
 
-function createApi({ store, config, ui, env = process.env }) {
+function productInput(body) {
+  const data = {
+    name: v.validateProductName(body.name),
+    priceCents: v.parsePrice(body.price),
+    stock: v.parseStock(body.stock),
+    category: v.validateCategory(body.category),
+  };
+  const bad = Object.keys(data).filter((key) => data[key] === null);
+  if (bad.length) throw fail(400, 'INVALID', { fields: bad });
+  return { ...data, description: String(body.description || '').trim().slice(0, 600) };
+}
+
+async function sendImage(bot, res, fileId, cache) {
+  const file = fileId && (await fetch(await bot.getFileLink(fileId)));
+  if (!file?.ok) throw fail(404, 'NOT_FOUND');
+  const data = Buffer.from(await file.arrayBuffer());
+  const type = data.subarray(0, 4).toString() === '%PDF' ? 'application/pdf' : 'image/jpeg';
+  res.writeHead(200, { 'Content-Type': type, 'Cache-Control': cache });
+  res.end(data);
+}
+
+function createApi({ store, config, ui, bot, env = process.env }) {
+  const app = { store, config, ui };
   async function cart(userId) {
     const items = [];
     let totalCents = 0;
@@ -50,6 +81,7 @@ function createApi({ store, config, ui, env = process.env }) {
         items: result.items.map(publicProduct),
         categories: await store.listCategories(),
         paymentMethods: config.paymentMethods(),
+        paymentDetails: config.PAYMENT_DETAILS,
       };
     },
     'GET /api/cart': ({ user }) => cart(user.id),
@@ -100,6 +132,40 @@ function createApi({ store, config, ui, env = process.env }) {
     },
   };
 
+  const listPage = async (query, filter) => {
+    const page = Math.max(0, Math.trunc(Number(query.get('page')) || 0));
+    const result = await store.listOrders({ ...filter, page, pageSize: config.PAGE_SIZE });
+    return { ...result, items: result.items.map(publicOrder) };
+  };
+
+  Object.assign(routes, {
+    'GET /api/me': ({ isAdmin }) => ({ isAdmin }),
+    'GET /api/admin/orders': ({ query }) =>
+      listPage(query, { status: STATUSES.find((s) => s === query.get('status')) }),
+    'POST /api/admin/products': async ({ body }) => {
+      const data = productInput(body);
+      const product = body.id ? await store.updateProduct(body.id, data) : await store.createProduct(data);
+      if (!product) throw fail(404, 'NOT_FOUND');
+      return publicProduct(product);
+    },
+  });
+
+  async function uploadReceipt(req, user, id) {
+    const type = req.headers['content-type'];
+    if (!['image/jpeg', 'image/png'].includes(type)) throw fail(415, 'BAD_FILE');
+    const order = await store.getOrder(id);
+    if (!order || order.userId !== user.id) throw fail(404, 'NOT_FOUND');
+    if (!canUploadReceipt(order)) throw fail(409, 'NOT_ALLOWED');
+    const image = await readBody(req, 5 * 1024 * 1024);
+    // Sending the image to the customer's chat gives us a Telegram file_id to store.
+    const sent = await bot.sendPhoto(user.id, image, { caption: `Receipt for ${order.id}` }, { filename: 'receipt', contentType: type });
+    const photo = sent.photo[sent.photo.length - 1];
+    const receipt = { fileId: photo.file_id, uniqueId: photo.file_unique_id, type: 'photo' };
+    const result = await store.attachReceipt(id, user.id, receipt);
+    await announceReceipt(app, result.order, receipt, result.duplicateOf);
+    return publicOrder(result.order);
+  }
+
   return async function handle(req, res) {
     const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
     if (env.WEBAPP_URL && URL.canParse(env.WEBAPP_URL)) {
@@ -113,10 +179,36 @@ function createApi({ store, config, ui, env = process.env }) {
     try {
       if (req.method === 'OPTIONS') return send(204);
       const url = new URL(req.url, 'http://localhost');
-      const route = routes[`${req.method} ${url.pathname}`];
+      const photo = req.method === 'GET' && url.pathname.match(/^\/api\/photo\/(\d+)$/);
+      if (photo) {
+        const product = await store.getProduct(Number(photo[1]));
+        return await sendImage(bot, res, product?.photoId, 'public, max-age=300');
+      }
+      const [, adminPath, id, verb] = url.pathname.match(/^\/api\/(admin\/)?orders\/([\w-]+)\/(receipt|status|review)$/) || [];
+      const route = id || routes[`${req.method} ${url.pathname}`];
       if (!route) return send(404, { error: 'NOT_FOUND' });
       const auth = authenticate(req, { botToken: config.BOT_TOKEN, adminIds: config.ADMIN_IDS, env });
       if (!auth) return send(401, { error: 'UNAUTHORIZED' });
+      if ((adminPath || url.pathname.startsWith('/api/admin/')) && !auth.isAdmin) return send(403, { error: 'FORBIDDEN' });
+      if (id && !adminPath && verb === 'receipt' && req.method === 'POST') {
+        return send(200, await uploadReceipt(req, auth.user, id));
+      }
+      if (id) {
+        if (!adminPath) return send(404, { error: 'NOT_FOUND' });
+        const order = await store.getOrder(id);
+        if (!order) return send(404, { error: 'NOT_FOUND' });
+        if (req.method === 'GET' && verb === 'receipt') return await sendImage(bot, res, order.receipt?.fileId, 'no-store');
+        if (req.method !== 'POST') return send(404, { error: 'NOT_FOUND' });
+        const input = await readJson(req);
+        if (verb === 'status' && ['confirmed', 'delivered', 'cancelled'].includes(input.status)) {
+          await admin.changeStatus(app, id, input.status);
+        } else if (verb === 'review' && typeof input.approve === 'boolean') {
+          const result = await store.reviewPayment(id, input.approve, input.rev);
+          if (!result.changed) return send(409, { error: 'STALE' });
+          await admin.notifyReview(app, result.order, input.approve);
+        } else return send(400, { error: 'BAD_ACTION' });
+        return send(200, publicOrder(await store.getOrder(id)));
+      }
       const body = req.method === 'POST' ? await readJson(req) : {};
       return send(200, await route({ ...auth, body, query: url.searchParams }));
     } catch (error) {
