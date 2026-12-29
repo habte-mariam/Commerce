@@ -191,7 +191,6 @@ function createApi({ store, config, ui, bot, env = process.env }) {
     const order = await store.getOrder(id);
     if (!order || order.userId !== user.id) throw fail(404, 'NOT_FOUND');
     if (!canUploadReceipt(order)) throw fail(409, 'NOT_ALLOWED');
-    const { type, data: image } = await readImage(req);
     // Sending the image to the customer's chat gives us a Telegram file_id to store.
     const photo = await sendToTelegram(bot, user.id, await readImage(req), `Receipt for ${order.id}`);
     const receipt = { fileId: photo.file_id, uniqueId: photo.file_unique_id, type: 'photo' };

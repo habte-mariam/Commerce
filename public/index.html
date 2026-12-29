@@ -49,7 +49,7 @@ const el = (tag, props = {}, ...kids) => {
 };
 const state = { view: 'catalog', category: '', search: '', page: 0, currency: 'ETB', cart: { items: [], totalCents: 0 }, methods: ['cod'], form: {} };
 const money = (c) => `${(c / 100).toFixed(2)} ${state.currency}`;
-const ERRORS = { UNAUTHORIZED: 'Open the store from the bot in Telegram.', OUT_OF_STOCK: 'Not enough stock. Check your cart.', UNAVAILABLE: 'This item is no longer sold.', EMPTY_CART: 'Your cart is empty.', PRICE_CHANGED: 'The total changed. Check your cart.', CART_FULL: 'Your cart is full.', BAD_FILE: 'Use a JPEG or PNG photo.', TOO_LARGE: 'The photo must be under 5 MB.', FORBIDDEN: 'Admins only.', BOT_BLOCKED: 'Send /start to the bot, then try again.', TELEGRAM_UNAVAILABLE: 'Telegram did not respond. Try again.' };
+const ERRORS = { UNAUTHORIZED: 'Open the store from the bot in Telegram.', OUT_OF_STOCK: 'Not enough stock. Check your cart.', UNAVAILABLE: 'This item is no longer sold.', EMPTY_CART: 'Your cart is empty.', PRICE_CHANGED: 'The total changed. Check your cart.', CART_FULL: 'Your cart is full.', BAD_FILE: 'Use a JPEG or PNG photo.', TOO_LARGE: 'The photo must be under 5 MB.', FORBIDDEN: 'Admins only.', STALE: 'This receipt was already handled. Refresh Admin.', BAD_TRANSITION: 'The order status already changed. Refresh Admin.', NOT_ALLOWED: 'This order can no longer be changed.', NOT_FOUND: 'Not found. Refresh and try again.', BOT_BLOCKED: 'Send /start to the bot, then try again.', TELEGRAM_UNAVAILABLE: 'Telegram did not respond. Try again.' };
 let busy = false, action = null, seq = 0;
 
 const say = (text) => { $('msg').textContent = text; clearTimeout(say.t); say.t = setTimeout(() => ($('msg').textContent = ''), 4000); };
@@ -184,7 +184,10 @@ const views = {
   },
   async admin() {
     const [data, shop] = await Promise.all([api(`/api/admin/orders?page=${state.page}`), api(`/api/products?page=${state.productPage || 0}`)]);
-    const act = (path, body) => () => run(async () => { await api(path, body); buzz('success'); await show('admin'); });
+    const ask = (text) => new Promise((done) => (inTg && tg.isVersionAtLeast('6.2') ? tg.showConfirm(text, done) : done(confirm(text))));
+    const act = (path, body) => () => run(async () => {
+      if ((body.status === 'cancelled' || body.approve === false) && !(await ask(body.status ? 'Cancel this order?' : 'Reject this receipt?'))) return;
+      await api(path, body); buzz('success'); await show('admin'); });
     const button = (textContent, onclick) => el('button', { textContent, onclick });
     const receipt = (o) => () => run(async () => {
       const res = await fetch(`/api/admin/orders/${o.id}/receipt`, { headers: { Authorization: inTg ? `tma ${tg.initData}` : `dev ${dev}` } });

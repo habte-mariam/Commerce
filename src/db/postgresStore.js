@@ -441,9 +441,9 @@ class PostgresStore {
       if (existing.rows[0].n) throw new Error('PostgreSQL already has products or orders. Nothing imported.');
       for (const p of state.products) {
         await db.query(
-          `INSERT INTO products (id, name, description, price_cents, stock, category, photo_id, active)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [p.id, p.name, p.description, p.priceCents, p.stock, p.category, p.photoId, p.active]
+          `INSERT INTO products (id, name, description, price_cents, stock, category, photo_id, active, photos)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [p.id, p.name, p.description, p.priceCents, p.stock, p.category, p.photoId, p.active, JSON.stringify(p.photos || [])]
         );
       }
       for (const order of state.orders) await db.query(INSERT_ORDER, orderValues(order));
